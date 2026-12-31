@@ -1,6 +1,6 @@
 ﻿#Requires -Version 5.1
 <#
-  Seep 工作台 —— IDA Pro 探测与配置 (加强版)
+  Seep Lab —— IDA Pro 探测与配置 (加强版)
   解决：
     1. 支持交互式输入/参数传参/全盘智能多点探测自定义路径（解决写死 D:\Tool\IDA Pro 问题）
     2. 支持 IDA 9.x 原生 idalib_supervisor 模式及传统 server.py 模式
@@ -17,7 +17,8 @@ param(
 $ErrorActionPreference = 'Continue'
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Root      = Split-Path -Parent $ScriptDir
-$AgentDir  = Join-Path $env:USERPROFILE '.pi\agent'
+# 允许用 SEEP_AGENT_DIR 覆盖（隔离部署 / 沙盒测试 / 自定义 agent 根目录）
+$AgentDir  = if ($env:SEEP_AGENT_DIR) { $env:SEEP_AGENT_DIR } else { Join-Path $env:USERPROFILE '.pi\agent' }
 $McpJson   = Join-Path $AgentDir 'mcp.json'
 
 function Write-Ok($m)   { Write-Host "    [OK] $m" -ForegroundColor Green }
@@ -31,6 +32,21 @@ $found = $null
 
 if ($IdaRoot -ne '' -and (Test-Path (Join-Path $IdaRoot 'ida.exe'))) {
     $found = (Resolve-Path $IdaRoot).Path
+}
+
+# 环境变量次优先 —— 装在任何地方的用户只需设一次 SEEP_IDA_ROOT，
+# 之后 install / verify / resolve-tools 都能找到，不用每次传参。
+if (-not $found -and -not [string]::IsNullOrWhiteSpace($env:SEEP_IDA_ROOT)) {
+    $envRoot = $env:SEEP_IDA_ROOT.Trim().Trim('"').Trim("'")
+    if (Test-Path (Join-Path $envRoot 'ida.exe')) {
+        $found = (Resolve-Path $envRoot).Path
+        Write-Info ("从 SEEP_IDA_ROOT 找到: {0}" -f $found)
+    }
+    elseif (Test-Path $envRoot) {
+        # 允许指向 ida.exe 本身或它的父目录
+        $parent = Split-Path -Parent $envRoot
+        if (Test-Path (Join-Path $parent 'ida.exe')) { $found = (Resolve-Path $parent).Path }
+    }
 }
 
 if (-not $found) {
@@ -107,6 +123,16 @@ if (-not $found) {
 }
 
 Write-Ok "已成功定位 IDA Pro: $found"
+
+# 若不在默认位置，建议把它固化到环境变量，否则下次 verify / resolve-tools
+# 还是得重新扫一遍候选表，而且别的脚本可能认不出来。
+$defaultRoots = @('D:\Tool\IDA Pro', 'C:\Program Files\IDA Pro', 'C:\Program Files\IDA Professional 9.0', 'C:\IDA Pro')
+$isDefault = $false
+foreach ($dr in $defaultRoots) { if ($found -eq $dr) { $isDefault = $true; break } }
+if (-not $isDefault -and $env:SEEP_IDA_ROOT -ne $found) {
+    Write-Info "IDA 不在默认位置。建议固化到环境变量，以后所有脚本都能直接找到："
+    Write-Info "    [Environment]::SetEnvironmentVariable('SEEP_IDA_ROOT','$found','User')"
+}
 
 # ---------------------------------------------------------------- 2. 定位 Python
 $idaPy = $null
@@ -227,4 +253,4 @@ if (Test-Path $McpJson) {
     Write-Info "  IDA Python 路径 = $idaPyNorm"
 }
 
-Write-Host "`n    提示：重启 Pi Agent / Claude Code 使 IDA MCP 立即生效！" -ForegroundColor Cyan
+Write-Host "`n    提示：重启 Pi Agent 或 DSH 使 IDA MCP 立即生效！" -ForegroundColor Cyan
